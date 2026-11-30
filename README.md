@@ -183,3 +183,7 @@ run without `CONFIRM_SPEND=yes`.
 - **Dashboard polling:** one aggregate query per running campaign every 500 ms; LISTEN/NOTIFY is the next step
   for many concurrent campaigns.
 - No authentication or multi-tenancy: a single-marketer application with synthetic data only.
+
+## License
+
+[MIT](LICENSE)
