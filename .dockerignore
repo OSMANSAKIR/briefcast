@@ -1,0 +1,12 @@
+# Never send secrets or local state into the build context.
+.env
+.env.*
+!.env.example
+.git
+.claude/worktrees
+web/node_modules
+web/dist
+web/test-results
+web/playwright-report
+bin
+out

@@ -1,0 +1,30 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# claude code
+.claude/worktrees/
+.claude/settings.local.json
+
+# os/editor
+.DS_Store
+
+# build outputs
+/bin/
+/out/
+web/dist/
+web/node_modules/
+web/test-results/
+web/playwright-report/
+*.test
+coverage.out
+
+# python
+__pycache__/
+*.pyc
+# binaries from `go build ./cmd/...` at the repo root
+/api
+/worker
+/mockprovider
+.playwright-mcp/

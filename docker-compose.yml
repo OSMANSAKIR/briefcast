@@ -1,0 +1,129 @@
+# `docker compose up` builds and starts everything, including migrations, seed data and the mock provider.
+# Without a .env file the app runs in mock-LLM mode.
+# `make up` forces LLM_PROVIDER=mock, so no money is ever spent.
+name: briefcast
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://briefcast:briefcast@postgres:5432/briefcast?sslmode=disable
+  PROVIDER_URL: http://mockprovider:8090
+  LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+
+x-api-build: &api-build
+  context: .
+  target: api
+
+x-pg-env: &pg-env
+  POSTGRES_USER: briefcast
+  POSTGRES_PASSWORD: briefcast
+  POSTGRES_DB: briefcast
+
+x-pg-health: &pg-health
+  test: ["CMD-SHELL", "pg_isready -U briefcast -d briefcast"]
+  interval: 2s
+  timeout: 3s
+  retries: 30
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment: *pg-env
+    ports: ["${POSTGRES_PORT:-55432}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: *pg-health
+
+  # One-shot: apply migrations, then insert the deterministic seed (both idempotent).
+  migrate:
+    image: briefcast-api:dev
+    build: *api-build
+    command: ["setup"]
+    env_file: [{ path: .env, required: false }]
+    environment: *app-env
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    image: briefcast-api:dev
+    build: *api-build
+    command: ["serve"]
+    env_file: [{ path: .env, required: false }]
+    environment: *app-env
+    ports: ["${API_PORT:-8080}:8080"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      mockprovider: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "/app/api", "healthcheck", "http://localhost:8080/readyz"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  # Scales out: `docker compose up --scale worker=2` (the second replica is a hot standby per channel).
+  worker:
+    image: briefcast-worker:dev
+    build: { context: ., target: worker }
+    env_file: [{ path: .env, required: false }]
+    environment: *app-env
+    ports: ["${WORKER_PORTS:-9091-9092}:9091"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "/app/worker", "healthcheck", "http://localhost:9091/readyz"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  mockprovider:
+    image: briefcast-mockprovider:dev
+    build: { context: ., target: mockprovider }
+    env_file: [{ path: .env, required: false }]
+    ports: ["${PROVIDER_PORT:-8090}:8090"]
+    healthcheck:
+      test: ["CMD", "/app/mockprovider", "healthcheck", "http://localhost:8090/healthz"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  # ---------- `make test` (profile test, separate project briefcast-test, no internet) ----------
+  postgres-test:
+    profiles: [test]
+    image: postgres:17-alpine
+    environment: *pg-env
+    tmpfs: [/var/lib/postgresql/data]
+    networks: [testnet]
+    healthcheck: *pg-health
+
+  gotest:
+    profiles: [test]
+    build: { context: ., target: gotest }
+    environment:
+      TEST_DATABASE_URL: postgres://briefcast:briefcast@postgres-test:5432/postgres?sslmode=disable
+      LLM_PROVIDER: mock
+      ANTHROPIC_API_KEY: ""
+    networks: [testnet]
+    depends_on:
+      postgres-test: { condition: service_healthy }
+
+  webtest:
+    profiles: [test]
+    build: { context: ., target: webtest }
+    network_mode: none
+
+  # ---------- `make e2e` (profile e2e): Playwright on the default network against the running stack ----------
+  e2e:
+    profiles: [e2e]
+    build: { context: ., target: e2e }
+    volumes:
+      - ./web/playwright-report:/src/web/playwright-report
+      - ./web/test-results:/src/web/test-results
+    depends_on:
+      api: { condition: service_healthy }
+      worker: { condition: service_healthy }
+
+networks:
+  testnet:
+    internal: true # tests must pass without internet
+
+volumes:
+  pgdata:
